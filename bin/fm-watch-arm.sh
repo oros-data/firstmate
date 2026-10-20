@@ -554,15 +554,24 @@ fi
 # 1 when it was not stopped (its handover state was unreadable, or it outlived
 # the stop), which leaves it to the plain attach below.
 take_over_cycle() {  # <watcher-pid> <identity>
-  local pid=$1 i owner_signal
+  local pid=$1 i owner_signal stop_wait=20 poll
+  poll=${FM_POLL:-15}
+  case "$poll" in
+    ''|*[!0-9]*) poll=15 ;;
+  esac
+  [ "${#poll}" -le 5 ] || poll=15
+  poll=$((10#$poll))
+  [ "$poll" -ge 1 ] || poll=15
+  [ "$poll" -le 86400 ] || poll=15
+  stop_wait=$((poll + 5))
   cycle_begin "$pid" attached "$2"
   fm_recovery_marker_handover_snapshot "$STATE/.watcher-down" || return 1
   if attached_holder_live "$pid"; then
     kill -TERM "$pid" 2>/dev/null || true
   fi
   i=0
-  while [ "$i" -lt 50 ] && fm_pid_alive "$pid"; do
-    sleep 0.1
+  while [ "$i" -lt "$stop_wait" ] && fm_pid_alive "$pid"; do
+    sleep 1
     i=$((i + 1))
   done
   if fm_pid_alive "$pid"; then

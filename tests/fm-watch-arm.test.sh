@@ -160,9 +160,9 @@ drain_ack_pair() {  # <drain-stderr>
 }
 
 start_rearm_arm() {  # <home> <state> <fakebin> <arm-out> [predecessor-arm-pid]
-  local home=$1 state=$2 fakebin=$3 armout=$4 predecessor=${5:-} i
+  local home=$1 state=$2 fakebin=$3 armout=$4 predecessor=${5:-} poll=${6:-1} i
   PATH="$fakebin:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$state" \
-    FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
+    FM_POLL="$poll" FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
     FM_ARM_CONFIRM_TIMEOUT="$REARM_CONFIRM_SECONDS" \
     FM_WATCH_PREDECESSOR_ARM_PID="$predecessor" \
     "$WATCH_ARM" --restart > "$armout" &
@@ -1199,6 +1199,35 @@ test_take_over_owns_a_fresh_cycle_and_keeps_queued_work_surfacing() {
 # Pause just after handover releases its snapshot locks, then fail the old
 # watcher's secondmate tick write so it exits through cleanup before TERM lands.
 # The ledger and recovery wake are public output contracts, not source probes.
+test_take_over_waits_for_delayed_term_without_recovery() {
+  local dir state fakebin armout owner watcher acknowledged
+  dir=$(make_case take-over-delayed-term)
+  state="$dir/state"
+  fakebin="$dir/fakebin"
+  armout="$dir/arm.out"
+  start_rearm_arm "$dir" "$state" "$fakebin" "$dir/owner.out" "$$" 8
+  owner=$ARM_PID
+  watcher=$(cat "$state/.watch.lock/pid")
+  append_wake "$state" signal take-over "signal: fixture handled by main"
+  ack_wakes "$state" >/dev/null || fail "fixture: could not acknowledge wake"
+  acknowledged=$(cat "$state/.watcher-down")
+  PATH="$fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" \
+    FM_POLL=8 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
+    FM_ARM_CONFIRM_TIMEOUT="$REARM_CONFIRM_SECONDS" "$WATCH_ARM" --take-over "$owner" > "$armout" &
+  ARM_PID=$!
+  wait_for_file_text "$armout" 'watcher: started pid=' \
+    || fail "delayed take-over did not start a fresh cycle: $(cat "$armout")"
+  wait_for_exit "$watcher" 120 >/dev/null 2>&1 || true
+  ! is_live_non_zombie "$watcher" || fail "delayed take-over left the old watcher running"
+  [ "$(cat "$state/.watcher-down")" = "$acknowledged" ] || fail "delayed take-over did not preserve the acknowledgement"
+  case "$(cat "$state/.watch.lock/pid")" in "$watcher") fail "delayed take-over did not own a new cycle" ;; esac
+  sleep 9
+  ! grep -q '^check: rearm-resurface' "$armout" || fail "delayed acknowledged stop resurfaced recovery"
+  kill -TERM "$ARM_PID" 2>/dev/null || true
+  wait_for_exit "$ARM_PID" 50 >/dev/null 2>&1 || true
+  pass "watch-arm: a delayed requested TERM preserves acknowledged downtime"
+}
+
 test_take_over_preserves_downtime_from_watcher_self_exit() {
   local dir home state fakebin owner watcher armout acknowledged real_rm real_touch status i
   dir=$(make_case take-over-self-exit)
@@ -1743,4 +1772,5 @@ test_handling_delivered_rejects_a_superseded_generation
 test_take_over_attaches_to_a_cycle_the_named_arm_does_not_own
 test_take_over_owns_a_fresh_cycle_and_keeps_queued_work_surfacing
 test_take_over_preserves_downtime_from_watcher_self_exit
+test_take_over_waits_for_delayed_term_without_recovery
 test_opencode_arm_plugin_decides_with_the_shared_predicate
