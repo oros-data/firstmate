@@ -1223,9 +1223,51 @@ test_take_over_waits_for_delayed_term_without_recovery() {
   case "$(cat "$state/.watch.lock/pid")" in "$watcher") fail "delayed take-over did not own a new cycle" ;; esac
   sleep 9
   ! grep -q '^check: rearm-resurface' "$armout" || fail "delayed acknowledged stop resurfaced recovery"
-  kill -TERM "$ARM_PID" 2>/dev/null || true
+
+  owner=$ARM_PID
+  watcher=$(cat "$state/.watch.lock/pid")
+  PATH="$fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" \
+    FM_POLL=8 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
+    FM_ARM_CONFIRM_TIMEOUT="$REARM_CONFIRM_SECONDS" "$WATCH_ARM" --take-over "$owner" > "$dir/arm2.out" &
+  ARM_PID=$!
+  wait_for_file_text "$dir/arm2.out" 'watcher: started pid=' \
+    || fail "second delayed take-over did not start a fresh cycle: $(cat "$dir/arm2.out")"
+  wait_for_exit "$watcher" 120 >/dev/null 2>&1 || true
+  ! is_live_non_zombie "$watcher" || fail "second delayed take-over left the old watcher running"
+  [ "$(cat "$state/.watcher-down")" = "$acknowledged" ] || fail "second delayed take-over changed the acknowledgement"
+  sleep 9
+  ! grep -q '^check: rearm-resurface' "$dir/arm2.out" || fail "second delayed acknowledged stop resurfaced recovery"
+  kill -TERM "$ARM_PID" "$owner" 2>/dev/null || true
   wait_for_exit "$ARM_PID" 50 >/dev/null 2>&1 || true
-  pass "watch-arm: a delayed requested TERM preserves acknowledged downtime"
+  wait_for_exit "$owner" 50 >/dev/null 2>&1 || true
+  pass "watch-arm: two delayed requested TERM transfers preserve acknowledged downtime"
+}
+
+test_take_over_surfaces_append_during_delayed_term() {
+  local dir state fakebin armout owner watcher
+  dir=$(make_case take-over-delayed-append)
+  state="$dir/state"
+  fakebin="$dir/fakebin"
+  armout="$dir/arm.out"
+  start_rearm_arm "$dir" "$state" "$fakebin" "$dir/owner.out" "$$" 8
+  owner=$ARM_PID
+  watcher=$(cat "$state/.watch.lock/pid")
+  append_wake "$state" signal take-over "signal: fixture initially handled by main"
+  ack_wakes "$state" >/dev/null || fail "fixture: could not acknowledge initial wake"
+  PATH="$fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" \
+    FM_POLL=8 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
+    FM_ARM_CONFIRM_TIMEOUT="$REARM_CONFIRM_SECONDS" "$WATCH_ARM" --take-over "$owner" > "$armout" &
+  ARM_PID=$!
+  sleep 1
+  append_wake "$state" signal delayed-append "signal: fixture appended during delayed stop"
+  wait_for_exit "$ARM_PID" "$REARM_EXIT_POLLS"
+  [ "$?" -eq 0 ] || fail "take-over with a concurrent append did not close cleanly: $(cat "$armout")"
+  grep -q '^check: rearm-resurface' "$armout" \
+    || fail "the append during delayed stop did not resurface: $(cat "$armout")"
+  grep -q 'delayed-append' "$state/.wake-queue" \
+    || fail "the delayed-stop recovery lost the appended queue row"
+  ! is_live_non_zombie "$watcher" || fail "take-over with concurrent append left the old watcher running"
+  pass "watch-arm: a delayed requested TERM still surfaces work appended during the stop"
 }
 
 test_take_over_preserves_downtime_from_watcher_self_exit() {
@@ -1773,4 +1815,5 @@ test_take_over_attaches_to_a_cycle_the_named_arm_does_not_own
 test_take_over_owns_a_fresh_cycle_and_keeps_queued_work_surfacing
 test_take_over_preserves_downtime_from_watcher_self_exit
 test_take_over_waits_for_delayed_term_without_recovery
+test_take_over_surfaces_append_during_delayed_term
 test_opencode_arm_plugin_decides_with_the_shared_predicate
