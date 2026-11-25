@@ -41,12 +41,25 @@ SH
 echo "gh $*" >> "$NET_LOG"
 case "$1 $2" in
   "pr list")
+    case "$*" in *"--repo acme/widgets"*) ;; *) printf '[]\n'; exit 0 ;; esac
     cat <<'JSON'
-[{"number":9,"title":"Add the export button","url":"https://github.com/acme/widgets/pull/9","headRefName":"fm/ready-task","reviewDecision":"","mergeable":"MERGEABLE","statusCheckRollup":[{"conclusion":"SUCCESS","status":"COMPLETED"}]},
- {"number":11,"title":"Retry the upload","url":"https://github.com/acme/widgets/pull/11","headRefName":"fm/red-task","reviewDecision":"","mergeable":"MERGEABLE","statusCheckRollup":[{"conclusion":"FAILURE","status":"COMPLETED"}]},
- {"number":12,"title":"Sort the price list","url":"https://github.com/acme/widgets/pull/12","headRefName":"fm/handed-task","reviewDecision":"","mergeable":"MERGEABLE","statusCheckRollup":[]},
- {"number":13,"title":"Trim the logo","url":"https://github.com/acme/widgets/pull/13","headRefName":"fm/parked-task","reviewDecision":"","mergeable":"MERGEABLE","statusCheckRollup":[{"conclusion":"SUCCESS","status":"COMPLETED"}]}]
+[{"number":9,"title":"Add the export button","url":"https://github.com/acme/widgets/pull/9","headRefName":"fm/ready-task","author":{"login":"bot"},"isDraft":false,"mergeable":"MERGEABLE"},
+ {"number":11,"title":"Retry the upload","url":"https://github.com/acme/widgets/pull/11","headRefName":"fm/red-task","author":{"login":"bot"},"isDraft":false,"mergeable":"MERGEABLE"},
+ {"number":12,"title":"Sort the price list","url":"https://github.com/acme/widgets/pull/12","headRefName":"fm/handed-task","author":{"login":"bot"},"isDraft":false,"mergeable":"MERGEABLE"},
+ {"number":13,"title":"Trim the logo","url":"https://github.com/acme/widgets/pull/13","headRefName":"fm/parked-task","author":{"login":"bot"},"isDraft":false,"mergeable":"MERGEABLE"},
+ {"number":20,"title":"Fix the footer links by hand","url":"https://github.com/acme/widgets/pull/20","headRefName":"footer-links","author":{"login":"captain"},"isDraft":false,"mergeable":"CONFLICTING"},
+ {"number":21,"title":"Bump a dependency","url":"https://github.com/acme/widgets/pull/21","headRefName":"deps/bump","author":{"login":"someone-else"},"isDraft":false,"mergeable":"MERGEABLE"}]
 JSON
+    exit 0 ;;
+  "pr view")
+    case "$3" in
+      */9|*/13) printf '{"statusCheckRollup":[{"conclusion":"SUCCESS","status":"COMPLETED"}]}\n' ;;
+      */11) printf '{"statusCheckRollup":[{"conclusion":"FAILURE","status":"COMPLETED"}]}\n' ;;
+      *) printf '{"statusCheckRollup":[]}\n' ;;
+    esac
+    exit 0 ;;
+  "api user")
+    printf 'captain\n'
     exit 0 ;;
   "api graphql")
     number=
@@ -92,6 +105,9 @@ make_fixture() {  # <name>
   local home=$TMP_ROOT/$1
   mkdir -p "$home/state" "$home/data" "$home/projects/wt" "$home/config"
   fm_test_tasks_toml "$home/.tasks.toml"
+  fm_git_init_commit "$home/projects/widgets"
+  git -C "$home/projects/widgets" remote add origin https://github.com/acme/widgets
+  printf -- '- widgets [direct-PR branch=fm/] - widget catalog fixture (added 2026-07-11)\n' > "$home/data/projects.md"
   cat > "$home/data/backlog.md" <<'EOF'
 ## In flight
 - [ ] build-task - widgets: Build the widget catalog (repo: widgets) (kind: ship) (since 2026-07-11)
@@ -195,13 +211,13 @@ test_hold_with_merged_pr_is_a_record_to_close() {
 test_open_pr_is_a_review_with_full_url() {
   setup_once
   assert_contains "$OUT" "- https://github.com/acme/widgets/pull/9 (widgets) - Add the export button: ready for merge" "ready PR line"
-  assert_contains "$OUT" "- https://github.com/acme/widgets/pull/11 (widgets) - Retry the upload: a check failed" "failed-check PR line"
+  assert_contains "$OUT" "- https://github.com/acme/widgets/pull/11 (widgets) - Retry the upload: failed check" "failed-check PR line"
   pass "open reported PRs are listed with full URL, project, purpose and readiness"
 }
 
 test_merged_pr_is_left_out_of_reviews() {
   setup_once
-  assert_contains "$OUT" "(1 reported PR already merged or closed, left out)" "review count line"
+  assert_contains "$OUT" "(1 recorded PR already merged or closed, left out)" "review count line"
   assert_not_contains "$OUT" "https://github.com/acme/widgets/pull/7" "merged reported PR"
   pass "a reported PR that is already merged is left out of reviews"
 }
@@ -213,16 +229,24 @@ test_handed_in_pr_with_parked_ci_step_is_a_review() {
   assert_contains "$state" "state: parked · source: run-step" "the fixture lane must read as a parked validation step"
   assert_not_contains "$OUT" "Sort the price list (widgets):" "a lane declared done with a PR is not running"
   assert_not_contains "$OUT" "waiting for an answer" "a lane parked only for missing CI is not waiting for an answer"
-  assert_contains "$OUT" "- https://github.com/acme/widgets/pull/12 (widgets) - Sort the price list: ready for review, the repository has no CI checks" "handed-in PR line"
-  pass "a done lane with an open PR and a parked CI step is only a review item, ready for review"
+  assert_contains "$OUT" "- https://github.com/acme/widgets/pull/12 (widgets) - Sort the price list: no CI checks" "handed-in PR line"
+  pass "a done lane with an open PR and a parked CI step is only a review item, not in validation"
 }
 
 test_review_parked_worker_is_a_review() {
   setup_once
   assert_not_contains "$OUT" "Trim the logo (widgets):" "a worker parked on review is not running"
   assert_contains "$OUT" "- https://github.com/acme/widgets/pull/13 (widgets) - Trim the logo: ready for merge" "parked-on-review PR line"
-  assert_contains "$OUT" "Your reviews: 4 open PRs" "review count includes both lanes"
+  assert_contains "$OUT" "Your reviews: 5 open PRs" "review count includes both lanes"
   pass "a worker parked on review is listed as a review item, not as running"
+}
+
+test_open_pr_without_task_record_is_a_review() {
+  setup_once
+  assert_contains "$OUT" "- https://github.com/acme/widgets/pull/20 (widgets) - Fix the footer links by hand: merge conflict" "captain PR with no task record"
+  assert_not_contains "$OUT" "https://github.com/acme/widgets/pull/21" "a PR by another account on another branch"
+  assert_contains "$OUT" "Your reviews: 5 open PRs" "review count includes the PR with no task record"
+  pass "an open captain PR with no task record is found live and listed"
 }
 
 test_no_internal_terms() {
@@ -255,5 +279,6 @@ fm_test_run \
   test_merged_pr_is_left_out_of_reviews \
   test_handed_in_pr_with_parked_ci_step_is_a_review \
   test_review_parked_worker_is_a_review \
+  test_open_pr_without_task_record_is_a_review \
   test_no_internal_terms \
   test_empty_fleet_says_so
