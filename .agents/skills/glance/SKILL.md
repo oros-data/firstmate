@@ -1,0 +1,21 @@
+---
+name: glance
+description: Give the captain a one-screen summary of what is running now, the decisions waiting on the captain, and the PRs waiting for the captain's review, checked against live GitHub state. Use when the captain invokes /glance or asks what is going on right now.
+user-invocable: true
+metadata:
+  internal: true
+---
+
+# glance
+
+Run `bin/fm-glance.sh` once and read its complete output.
+Its header owns which records it reads, how it checks each PR on GitHub, and every rule for what each part includes or leaves out.
+
+Relay the output to the captain in chat as the three parts it prints, in the same order, with each count line.
+Keep every PR URL exactly as printed.
+Keep the "Records to close" list when it is present, because it shows decisions whose linked PR already ended.
+Rewrite any remaining internal term under `AGENTS.md` section 9 before sending, and keep the reply to one screen.
+
+Do not add facts from other sources, re-check PRs, or recap the session.
+This skill is read-only: it never answers a decision, merges a PR, steers a worker, or changes a record.
+If the command refuses, report its message in plain words and stop.
