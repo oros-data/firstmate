@@ -22,6 +22,9 @@ make_fakebin() {  # <dir>
   fb=$(fm_fakebin "$1")
   cat > "$fb/no-mistakes" <<'SH'
 #!/usr/bin/env bash
+case "${1:-} ${2:-}" in
+  "axi "|"axi status") [ ! -f "${FM_HOME:?}/fake-run" ] || cat "$FM_HOME/fake-run" ;;
+esac
 exit 0
 SH
   cat > "$fb/tmux" <<'SH'
@@ -40,14 +43,16 @@ case "$1 $2" in
   "pr list")
     cat <<'JSON'
 [{"number":9,"title":"Add the export button","url":"https://github.com/acme/widgets/pull/9","headRefName":"fm/ready-task","reviewDecision":"","mergeable":"MERGEABLE","statusCheckRollup":[{"conclusion":"SUCCESS","status":"COMPLETED"}]},
- {"number":11,"title":"Retry the upload","url":"https://github.com/acme/widgets/pull/11","headRefName":"fm/red-task","reviewDecision":"","mergeable":"MERGEABLE","statusCheckRollup":[{"conclusion":"FAILURE","status":"COMPLETED"}]}]
+ {"number":11,"title":"Retry the upload","url":"https://github.com/acme/widgets/pull/11","headRefName":"fm/red-task","reviewDecision":"","mergeable":"MERGEABLE","statusCheckRollup":[{"conclusion":"FAILURE","status":"COMPLETED"}]},
+ {"number":12,"title":"Sort the price list","url":"https://github.com/acme/widgets/pull/12","headRefName":"fm/handed-task","reviewDecision":"","mergeable":"MERGEABLE","statusCheckRollup":[]},
+ {"number":13,"title":"Trim the logo","url":"https://github.com/acme/widgets/pull/13","headRefName":"fm/parked-task","reviewDecision":"","mergeable":"MERGEABLE","statusCheckRollup":[{"conclusion":"SUCCESS","status":"COMPLETED"}]}]
 JSON
     exit 0 ;;
   "api graphql")
     number=
     for arg in "$@"; do case "$arg" in number=*) number=${arg#number=} ;; esac; done
     case "$number" in
-      9|11) printf 'state=OPEN\nmerged=false\n' ;;
+      9|11|12|13) printf 'state=OPEN\nmerged=false\n' ;;
       7|8) printf 'state=MERGED\nmerged=true\n' ;;
       *) exit 1 ;;
     esac
@@ -93,6 +98,8 @@ make_fixture() {  # <name>
 - [ ] ready-task - widgets: Add the export button (repo: widgets) (kind: ship) (since 2026-07-11)
 - [ ] red-task - widgets: Retry the upload (repo: widgets) (kind: ship) (since 2026-07-11)
 - [ ] old-task - widgets: Fix the old crash (repo: widgets) (kind: ship) (since 2026-07-11)
+- [ ] handed-task - widgets: Sort the price list (repo: widgets) (kind: ship) (since 2026-07-11)
+- [ ] parked-task - widgets: Trim the logo (repo: widgets) (kind: ship) (since 2026-07-11)
 
 ## Queued
 - [ ] pick-colour - Choose the banner colour (kind: task) (hold: pick red or blue) (hold-kind: captain)
@@ -107,7 +114,40 @@ EOF
     "pr=https://github.com/acme/widgets/pull/11" "pr_head=$HEAD_SHA"
   write_task "$home" old-task idle 'done: PR https://github.com/acme/widgets/pull/7' \
     "pr=https://github.com/acme/widgets/pull/7" "pr_head=$HEAD_SHA"
+  write_handed_in_task "$home"
+  write_task "$home" parked-task idle 'done: PR https://github.com/acme/widgets/pull/13' \
+    "pr=https://github.com/acme/widgets/pull/13" "pr_head=$HEAD_SHA"
+  fm_write_meta "$home/state/parked-task.review-park" \
+    "pr=https://github.com/acme/widgets/pull/13" "head=$HEAD_SHA" "parked_at=1783790000"
   printf '%s\n' "$home"
+}
+
+write_handed_in_task() {  # <home>
+  local home=$1 wt head
+  wt=$home/projects/handed-wt
+  mkdir -p "$wt"
+  git -C "$wt" init -q
+  git -C "$wt" -c user.name=fmtest -c user.email=fmtest@example.invalid commit -q --allow-empty -m init
+  git -C "$wt" checkout -q -b fm/handed-task
+  head=$(git -C "$wt" rev-parse HEAD)
+  cat > "$home/fake-run" <<EOF
+run:
+  id: "01RUN"
+  branch: fm/handed-task
+  status: awaiting_approval
+  awaiting_agent: parked 2m10s
+  head: "$head"
+  pr: "https://github.com/acme/widgets/pull/12"
+  findings[1]{id,severity,file,line,action,description}:
+    c1,warning,,,ask-user,the repository has no CI checks
+gate: ci
+EOF
+  fm_write_meta "$home/state/handed-task.meta" "window=widgets:fm-handed-task" "worktree=$wt" \
+    "project=widgets" "harness=claude" "kind=ship" "mode=no-mistakes" \
+    "pr=https://github.com/acme/widgets/pull/12" "pr_head=$head"
+  record_claude_state "$home/state" handed-task idle
+  printf 'done: PR https://github.com/acme/widgets/pull/12 ready; the repository has no CI checks\n' \
+    > "$home/state/handed-task.status"
 }
 
 run_glance() {  # <home>
@@ -118,11 +158,11 @@ run_glance() {  # <home>
 }
 
 OUT=
+FIXTURE=
 setup_once() {
   [ -z "$OUT" ] || return 0
-  local home
-  home=$(make_fixture main)
-  OUT=$(run_glance "$home") || fail "fm-glance exited non-zero: $OUT"
+  FIXTURE=$(make_fixture main)
+  OUT=$(run_glance "$FIXTURE") || fail "fm-glance exited non-zero: $OUT"
   [ -n "$OUT" ] || fail "fm-glance printed nothing"
 }
 
@@ -161,15 +201,34 @@ test_open_pr_is_a_review_with_full_url() {
 
 test_merged_pr_is_left_out_of_reviews() {
   setup_once
-  assert_contains "$OUT" "Your reviews: 2 open PRs (1 reported PR already merged or closed, left out)" "review count line"
+  assert_contains "$OUT" "(1 reported PR already merged or closed, left out)" "review count line"
   assert_not_contains "$OUT" "https://github.com/acme/widgets/pull/7" "merged reported PR"
   pass "a reported PR that is already merged is left out of reviews"
+}
+
+test_handed_in_pr_with_parked_ci_step_is_a_review() {
+  setup_once
+  local state
+  state=$(PATH="$(make_fakebin "$FIXTURE"):$PATH" FM_HOME="$FIXTURE" "$ROOT/bin/fm-crew-state.sh" handed-task)
+  assert_contains "$state" "state: parked · source: run-step" "the fixture lane must read as a parked validation step"
+  assert_not_contains "$OUT" "Sort the price list (widgets):" "a lane declared done with a PR is not running"
+  assert_not_contains "$OUT" "waiting for an answer" "a lane parked only for missing CI is not waiting for an answer"
+  assert_contains "$OUT" "- https://github.com/acme/widgets/pull/12 (widgets) - Sort the price list: ready for review, the repository has no CI checks" "handed-in PR line"
+  pass "a done lane with an open PR and a parked CI step is only a review item, ready for review"
+}
+
+test_review_parked_worker_is_a_review() {
+  setup_once
+  assert_not_contains "$OUT" "Trim the logo (widgets):" "a worker parked on review is not running"
+  assert_contains "$OUT" "- https://github.com/acme/widgets/pull/13 (widgets) - Trim the logo: ready for merge" "parked-on-review PR line"
+  assert_contains "$OUT" "Your reviews: 4 open PRs" "review count includes both lanes"
+  pass "a worker parked on review is listed as a review item, not as running"
 }
 
 test_no_internal_terms() {
   setup_once
   local term
-  for term in build-task ready-task pick-colour old-call worktree harness claude-hook run-step; do
+  for term in build-task ready-task handed-task parked-task pick-colour old-call worktree harness claude-hook run-step; do
     assert_not_contains "$OUT" "$term" "internal term in the summary"
   done
   pass "the summary carries no task ids or internal mechanics"
@@ -194,5 +253,7 @@ fm_test_run \
   test_hold_with_merged_pr_is_a_record_to_close \
   test_open_pr_is_a_review_with_full_url \
   test_merged_pr_is_left_out_of_reviews \
+  test_handed_in_pr_with_parked_ci_step_is_a_review \
+  test_review_parked_worker_is_a_review \
   test_no_internal_terms \
   test_empty_fleet_says_so

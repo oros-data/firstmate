@@ -4,8 +4,9 @@
 # Prints three parts in captain-facing plain language:
 #   Running now   - one line per live worker: task name, project, and whether it
 #                   is working, waiting on a validation run, or stopped
-#                   responding. Finished workers and workers parked on a PR
-#                   review are left out.
+#                   responding. Finished workers, workers parked on a PR
+#                   review, and workers whose current declared status line is
+#                   done with a PR URL are left out; their PRs are review items.
 #   Your decisions - every live captain hold with its question and options.
 #                   A hold whose structured PR links are all merged or closed
 #                   moves to a separate "Records to close" list, so a stale
@@ -13,13 +14,19 @@
 #   Your reviews  - every PR a worker reported, from task records (meta pr=,
 #                   the current-state line) and structured backlog links, that
 #                   is still open on the forge, with its full URL, project, one
-#                   line on what it does, and whether it is ready for merge,
-#                   still in validation, has a failed check, or has a conflict.
+#                   line on what it does, and whether it is ready for merge
+#                   (checks passed), ready for review (no CI checks, or its
+#                   worker handed it in), still in validation, has a failed
+#                   check, or has a conflict. A validation run parked only
+#                   because the repository has no CI checks does not make a
+#                   handed-in PR read as still in validation.
 # Every part has a count line, and an empty part says so in one sentence.
 #
 # Facts come only from existing readers: bin/fm-bearings-snapshot.sh --json
-# --include-prs (workers, live captain holds, recorded PRs, live open-PR
-# checks), bin/fm-crew-state.sh per worker (current state and its source),
+# --include-prs --fields paths (workers, live captain holds, recorded PRs, live
+# open-PR checks, status-log paths), bin/fm-crew-state.sh per worker (current
+# state and its source), status_current_line from bin/fm-classify-lib.sh per
+# worker (its current declared status line),
 # bin/fm-tasks-axi.sh show per live hold and worker (structured PR links), and
 # fm_pr_github_read_record from bin/fm-pr-lib.sh per PR (merged, closed, or
 # open). A PR whose live state cannot be read stays listed with that fact; it is
@@ -67,8 +74,14 @@ trap 'rm -rf "$WORK"' EXIT INT TERM
 
 SNAP=$(FM_BEARINGS_IN_FLIGHT=100000 FM_BEARINGS_DECISIONS=100000 \
   FM_BEARINGS_RECORDED_PRS=100000 FM_BEARINGS_PR_LIMIT="${FM_BEARINGS_PR_LIMIT:-100}" \
-  "$SCRIPT_DIR/fm-bearings-snapshot.sh" --json --include-prs --all-pr-repos) || exit $?
+  "$SCRIPT_DIR/fm-bearings-snapshot.sh" --json --include-prs --all-pr-repos --fields paths) || exit $?
 printf '%s' "$SNAP" > "$WORK/snap.json"
+
+declared_line() {  # <status-file> <kind>
+  [ -n "$1" ] && [ -f "$1" ] || return 0
+  bash -c '. "$1" || exit 1; status_current_line "$2" "$3"' _ "$SCRIPT_DIR/fm-classify-lib.sh" "$1" "$2" 2>/dev/null \
+    | head -n 1
+}
 
 pr_urls_in() {
   grep -Eo 'https://[^[:space:],"<>)]+/(pull|-/merge_requests)/[0-9]+' || true
@@ -78,14 +91,18 @@ safe_name() {
   printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_'
 }
 
-mkdir -p "$WORK/crew" "$WORK/links" "$WORK/pr"
+mkdir -p "$WORK/crew" "$WORK/declared" "$WORK/links" "$WORK/pr"
 
-jq -r '([.in_flight[].id] + [.recorded_prs[].id]) | unique[] | select(test("/") | not)' "$WORK/snap.json" \
-  > "$WORK/crew-ids"
-while IFS= read -r id; do
+jq -r '(([.in_flight[] | {key:.id, value:.kind}] | from_entries) // {}) as $kinds
+  | ((.paths // []) | map({key:.id, value:(.status // "")}) | from_entries) as $status
+  | ([.in_flight[].id] + [.recorded_prs[].id]) | unique[] | select(test("/") | not)
+  | [., ($kinds[.] // "ship"), ($status[.] // "")] | @tsv' "$WORK/snap.json" > "$WORK/crew-ids"
+while IFS="$(printf '\t')" read -r id kind status_file; do
   [ -n "$id" ] || continue
   ( line=$("$SCRIPT_DIR/fm-crew-state.sh" "$id" 2>/dev/null | head -n 1) || line=''
-    printf '%s\t%s\n' "$id" "$line" > "$WORK/crew/$(safe_name "$id")" ) &
+    declared=$(declared_line "$status_file" "$kind") || declared=''
+    printf '%s\t%s\n' "$id" "$line" > "$WORK/crew/$(safe_name "$id")"
+    printf '%s\t%s\n' "$id" "$declared" > "$WORK/declared/$(safe_name "$id")" ) &
 done < "$WORK/crew-ids"
 wait
 
@@ -101,6 +118,7 @@ done < "$WORK/link-ids"
 wait
 
 cat "$WORK"/crew/* 2>/dev/null > "$WORK/crew.tsv" || : > "$WORK/crew.tsv"
+cat "$WORK"/declared/* 2>/dev/null > "$WORK/declared.tsv" || : > "$WORK/declared.tsv"
 cat "$WORK"/links/* 2>/dev/null > "$WORK/links.tsv" || : > "$WORK/links.tsv"
 
 {
@@ -150,12 +168,14 @@ tsv_json() {  # <file> <key1> <key2>
 }
 
 tsv_json "$WORK/crew.tsv" id line > "$WORK/crew.json"
+tsv_json "$WORK/declared.tsv" id line > "$WORK/declared.json"
 tsv_json "$WORK/links.tsv" id url > "$WORK/links.json"
 tsv_json "$WORK/reported.tsv" id url > "$WORK/reported.json"
 tsv_json "$WORK/pr-states.tsv" url state > "$WORK/pr-states.json"
 
 jq -r \
   --slurpfile crew "$WORK/crew.json" \
+  --slurpfile declared "$WORK/declared.json" \
   --slurpfile links "$WORK/links.json" \
   --slurpfile reported "$WORK/reported.json" \
   --slurpfile prstates "$WORK/pr-states.json" \
@@ -175,7 +195,12 @@ jq -r \
        source:(($p[1] // "") | sub("^source:\\s*"; "")),
        detail:($p[2:] | join(" · "))};
   def findings($d): ($d | capture("(?<n>[0-9]+) finding") | .n | tonumber) // null;
+  def declared_done_with_pr:
+    test("^\\s*done(\\s*\\[[^]]*\\])*\\s*:") and test("https://[^[:space:]]+/(pull|-/merge_requests)/[0-9]+");
   ($crew[0] | map({key:.id, value:(.line | parse_crew)}) | from_entries) as $cs
+  | ($declared[0] | map(select(.line | declared_done_with_pr) | {key:.id, value:true}) | from_entries) as $done_pr
+  | ([$cs | to_entries[] | select(.value.source == "review-park") | {key, value:true}] | from_entries) as $parked
+  | ($done_pr + $parked) as $handed_in
   | ($prstates[0] | map({key:.url, value:.state}) | from_entries) as $live
   | (.candidate_prs // [] | map({key:.url, value:.}) | from_entries) as $open
   | ([.in_flight[] | {key:.id, value:.}] | from_entries) as $rows
@@ -184,7 +209,7 @@ jq -r \
        | . as $r
        | ($cs[$r.id] // {state:$r.state, source:"", detail:($r.doing // "")}) as $c
        | select($c.state != "done")
-       | select($c.source != "review-park")
+       | select($handed_in[$r.id] != true)
        | ($r.repo | project_of) as $project
        | {name:($r.name | plain_name($project)), project:$project,
           group:(if $c.state == "working" and $c.source != "run-step" then "working"
@@ -215,16 +240,19 @@ jq -r \
        | ($rows[$p.id]) as $row
        | ($cs[$p.id] // {state:"", source:"", detail:""}) as $c
        | ($open[$p.url]) as $o
+       | ($handed_in[$p.id] == true or $c.state == "done") as $finished
        | ($p.url | capture("https://[^/]+/(?<path>.+)/(pull|-/merge_requests)/[0-9]+$") | .path | project_of) as $project
        | {url:$p.url, state:$state, project:$project,
           what:((($row.name // null) // $p.id) | plain_name(($row.repo // null) | project_of)),
           mark:(if $state == "UNKNOWN" then "could not check its state on GitHub"
                 elif $o != null and $o.checks == "failing" then "a check failed"
-                elif $c.source == "run-step" and ($c.state == "working" or $c.state == "parked") then "still in validation"
+                elif ($finished | not) and $c.source == "run-step" and ($c.state == "working" or $c.state == "parked") then "still in validation"
                 elif $o != null and $o.checks == "pending" then "still in validation, checks running"
                 elif $o != null and $o.mergeable == "CONFLICTING" then "has a merge conflict"
-                elif $o == null then "open, checks not read"
-                else "ready for merge" end)} ]) as $prs
+                elif $o != null and $o.checks == "passing" then "ready for merge"
+                elif $o != null and $o.checks == "none" then "ready for review, the repository has no CI checks"
+                elif $finished then "ready for review"
+                else "open, checks not read" end)} ]) as $prs
   | ([ $prs[] | select(.state == "OPEN" or .state == "UNKNOWN") ]) as $reviews
   | ([ $prs[] | select(.state == "MERGED" or .state == "CLOSED") ] | length) as $gone
   | [
