@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # fm-glance.sh - one-screen fleet summary checked against live GitHub state.
 #
-# Prints three parts in captain-facing plain language:
+# Prints four parts in captain-facing plain language:
 #   Running now   - one line per live worker: task name, project, and whether it
 #                   is working, waiting on a validation run, or stopped
 #                   responding. Finished workers, workers parked on a PR
@@ -21,6 +21,12 @@
 #                   CI checks, or draft. A validation run parked after its
 #                   worker declared done does not make the PR read as in
 #                   validation. Merged and closed PRs are left out.
+#   Manual steps on you - one line per open backlog item of kind manual, in
+#                   Queued or In flight: the title in plain words, no task id.
+#                   Firstmate files one whenever it asks the captain to run
+#                   something by hand, with
+#                   bin/fm-tasks-axi.sh add <id> '<title>' --kind manual, and
+#                   closes it with tasks-axi done when the captain confirms.
 # Every part has a count line, and an empty part says so in one sentence.
 #
 # Facts come only from existing readers, each read once:
@@ -398,6 +404,7 @@ jq -r \
                   elif $ck == "none" then "no CI checks"
                   else "checks could not be read" end)} ]
      | sort_by(.project, .number)) as $reviews
+  | ([ .backlog.records[] | select(.structured and .kind == "manual" and (.state == "queued" or .state == "in_flight")) | .title ]) as $manual
   | ([ $task_urls[] | select(live_state(.) == "UNKNOWN") ] | unique) as $unchecked
   | ([ $task_urls[] | select(live_state(.) as $s | $s == "MERGED" or $s == "CLOSED" or $s == "GONE") ] | unique | length) as $gone
   | ([ $registry[0][] | select(.repo == "") ] | length) as $no_repo
@@ -427,7 +434,11 @@ jq -r \
        else ($reviews[] | "- " + .url + " (" + .project + ") - " + (.what | short) + ": " + .status) end),
       ($unchecked[] | "- " + . + ": could not check its state on GitHub"),
       (if ($failed_repos | length) > 0 then "Could not list open PRs for " + ($failed_repos | join(", ")) + "." else empty end),
-      (if $no_repo > 0 then plural($no_repo; "registered project has"; "registered projects have") + " no local copy with a GitHub remote, so " + (if $no_repo == 1 then "its" else "their" end) + " PRs were not checked." else empty end)
+      (if $no_repo > 0 then plural($no_repo; "registered project has"; "registered projects have") + " no local copy with a GitHub remote, so " + (if $no_repo == 1 then "its" else "their" end) + " PRs were not checked." else empty end),
+      "",
+      "Manual steps on you: " + plural($manual | length; "open step"; "open steps"),
+      (if ($manual | length) == 0 then "No manual steps are waiting on you."
+       else ($manual[] | ("- " + .) | fit) end)
     ]
   | .[]
 ' "$WORK/snap.json"
