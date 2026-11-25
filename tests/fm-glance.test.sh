@@ -120,8 +120,10 @@ make_fixture() {  # <name>
 ## Queued
 - [ ] pick-colour - Choose the banner colour (kind: task) (hold: pick red or blue) (hold-kind: captain)
 - [ ] old-call - Approve the old crash fix https://github.com/acme/widgets/pull/8 (kind: task) (hold: merge it or close it) (hold-kind: captain)
+- [ ] run-grants - Run the grants file in DBeaver (kind: manual)
 
 ## Done
+- [x] resume-flow - Resume the nightly workflow (kind: manual) (done 2026-07-10)
 EOF
   write_task "$home" build-task busy 'working: building the catalog'
   write_task "$home" ready-task idle 'done: PR https://github.com/acme/widgets/pull/9' \
@@ -252,7 +254,7 @@ test_open_pr_without_task_record_is_a_review() {
 test_no_internal_terms() {
   setup_once
   local term
-  for term in build-task ready-task handed-task parked-task pick-colour old-call worktree harness claude-hook run-step; do
+  for term in build-task ready-task handed-task parked-task pick-colour old-call run-grants worktree harness claude-hook run-step; do
     assert_not_contains "$OUT" "$term" "internal term in the summary"
   done
   pass "the summary carries no task ids or internal mechanics"
@@ -268,7 +270,31 @@ test_empty_fleet_says_so() {
   assert_contains "$out" "Nothing is running now." "empty running part"
   assert_contains "$out" "No decisions are waiting on you." "empty decisions part"
   assert_contains "$out" "No PRs are waiting for your review." "empty reviews part"
+  assert_contains "$out" "Manual steps on you: 0 open steps" "empty manual steps count"
+  assert_contains "$out" "No manual steps are waiting on you." "empty manual steps part"
   pass "each empty part says so in one sentence"
+}
+
+test_open_manual_item_is_a_manual_step() {
+  setup_once
+  assert_contains "$OUT" "Manual steps on you: 1 open step" "manual steps count line"
+  assert_contains "$OUT" "- Run the grants file in DBeaver" "open manual item line"
+  pass "an open manual item is listed under Manual steps on you with the right count"
+}
+
+test_done_manual_item_is_left_out() {
+  setup_once
+  assert_not_contains "$OUT" "Resume the nightly workflow" "done manual item"
+  pass "a done manual item is not listed"
+}
+
+test_manual_steps_come_last() {
+  setup_once
+  case "$OUT" in
+    *"Your reviews:"*"Manual steps on you:"*) ;;
+    *) fail "Manual steps on you does not follow Your reviews" ;;
+  esac
+  pass "the manual steps part is printed after the reviews part"
 }
 
 fm_test_run \
@@ -281,4 +307,7 @@ fm_test_run \
   test_review_parked_worker_is_a_review \
   test_open_pr_without_task_record_is_a_review \
   test_no_internal_terms \
-  test_empty_fleet_says_so
+  test_empty_fleet_says_so \
+  test_open_manual_item_is_a_manual_step \
+  test_done_manual_item_is_left_out \
+  test_manual_steps_come_last
