@@ -17,6 +17,12 @@ fm_hold_reason_encode() {
     'print "fm-hold-v1:", encode_base64($_, "")'
 }
 
+# fm_hold_reason_compose <question> <options> <recommendation> [report]: print a decision reason in the docs/configuration.md "Record shapes" form.
+fm_hold_reason_compose() {
+  printf '%s\nOptions: %s\nRecommendation: %s' "$1" "$2" "$3"
+  [ -z "${4:-}" ] || printf '\nReport: %s' "$4"
+}
+
 # fm_hold_reason_decode_stream [toon|markdown|json]: decode marked reason fields.
 fm_hold_reason_decode_stream() {
   perl -MJSON::PP -MMIME::Base64=encode_base64,decode_base64 -MEncode=decode,FB_CROAK -e '

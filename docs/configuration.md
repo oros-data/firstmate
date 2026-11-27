@@ -480,6 +480,32 @@ This feature does not set `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` or any other autocom
 The tracked `.tasks.toml` pins the default `tasks-axi` markdown backend to `data/backlog.md`, with `done_keep = 10` and an archive at `data/done-archive.md`.
 A home may instead select another tasks-axi adapter such as Beads through its own `.tasks.toml` or `TASKS_AXI_BACKEND`; firstmate still uses only tasks-axi verbs for routine backlog reads and mutations, and the adapter maps `start` and evidence-bearing `done` transitions to its native statuses and evidence fields.
 
+### Record shapes
+
+Nothing that is necessary to act on a record can be only in chat.
+Write it into the record when you file the record.
+
+A manual step is a backlog item of kind `manual` that asks the captain to do work by hand.
+Its body has one labeled line for each of these fields:
+
+- `Run:` the exact commands or files.
+- `Where:` the location where the captain runs them, such as a directory, a host, or a tool.
+- `Expect:` the result that the captain sees when the step works.
+- `Check:` the check that proves that the step is done, such as a command, a query, or a PR URL.
+
+[`bin/fm-tasks-axi.sh`](../bin/fm-tasks-axi.sh) refuses `add --kind manual` when the body is empty or a field line is missing, and it names each missing field.
+
+A captain decision is a task held through [`bin/fm-captain-hold.sh`](../bin/fm-captain-hold.sh) `hold`.
+Its `--reason` is the question.
+Give the options with `--options` and the recommendation with `--recommendation`.
+Give the link to the report with `--report` when a report exists.
+`hold` writes these values into the reason as labeled `Options:`, `Recommendation:`, and `Report:` lines.
+`hold` refuses one of these flags when `--options` or `--recommendation` is missing.
+A `hold` without these flags keeps its plain reason, so earlier callers and records stay valid.
+
+Existing records stay as they are.
+[`bin/fm-glance.sh`](../bin/fm-glance.sh) shows a manual step with an empty body, and a decision without options and a recommendation, as `no details recorded`.
+
 ### Captain holds on Beads
 
 Captain-hold row creation is owned by [`bin/fm-captain-hold.sh`](../bin/fm-captain-hold.sh) `hold`: when no work item exists, it creates an ordinary backlog row (`--kind captain` metadata; Beads native type `task`) and then applies the captain hold.

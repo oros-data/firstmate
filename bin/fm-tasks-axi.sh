@@ -45,6 +45,10 @@
 #     the task record, status file, and inbox that go with the row - which such
 #     a row would lack, counting as live work nobody is doing that nothing
 #     later would notice (`start <id>` stays a documented direct transition);
+#   - `add` (or `create`) with `--kind manual` whose `--body` or `--body-file`
+#     text is empty or lacks a non-empty `Run:`, `Where:`, `Expect:`, or
+#     `Check:` line; the refusal names each missing line, and
+#     docs/configuration.md "Record shapes" owns the shape;
 #   - a data directory that cannot be resolved, or whose backend configuration
 #     cannot be read (bin/fm-tasks-axi-lib.sh owns that diagnostic);
 #   - a markdown `<data>/backlog.md` that is itself a symlink, because the
@@ -93,6 +97,40 @@ absolute_from_caller() {  # <path-value>
     *) printf '%s/%s' "$CALLER_DIR" "$1" ;;
   esac
 }
+
+manual_body_gap() {  # <tasks-axi args...>
+  local kind='' body='' body_file='' field missing=''
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --kind) kind=${2:-}; shift ;;
+      --kind=*) kind=${1#*=} ;;
+      --body) body=${2:-}; shift ;;
+      --body=*) body=${1#*=} ;;
+      --body-file) body_file=${2:-}; shift ;;
+      --body-file=*) body_file=${1#*=} ;;
+    esac
+    [ "$#" -eq 0 ] || shift
+  done
+  [ "$kind" = manual ] || return 0
+  [ -z "$body_file" ] || body=$(cat -- "$(absolute_from_caller "$body_file")" 2>/dev/null) || body=''
+  if ! printf '%s' "$body" | grep -q '[^[:space:]]'; then
+    printf 'the body is empty'
+    return 0
+  fi
+  for field in Run Where Expect Check; do
+    printf '%s\n' "$body" | grep -Eq "^[[:space:]]*$field:[[:space:]]*[^[:space:]]" \
+      || missing="${missing:+$missing, }$field"
+  done
+  [ -z "$missing" ] || printf 'the body has no %s line' "$missing"
+}
+
+case "${1:-}" in
+  add|create)
+    MANUAL_GAP=$(manual_body_gap "$@")
+    [ -z "$MANUAL_GAP" ] \
+      || fail "a manual step needs Run, Where, Expect, and Check body lines, and $MANUAL_GAP (docs/configuration.md \"Record shapes\"); nothing was written"
+    ;;
+esac
 
 ARGS=()
 path_value_next=0

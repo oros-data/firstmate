@@ -12,6 +12,8 @@
 # that the command refuses addressing it cannot keep correct, and that bootstrap
 # reports any code-root copy that is not this home's own file while staying
 # silent for a link into the home, an absent copy, and the single-home layout.
+# It also proves the record-shape refusals of the wrapper's manual add and of
+# bin/fm-captain-hold.sh hold.
 set -u
 
 # shellcheck source=tests/lib.sh disable=SC1091
@@ -227,6 +229,56 @@ test_wrapper_refuses_add_start() {
   pass "fm-tasks-axi.sh refuses add --start while plain add and start <id> pass through"
 }
 
+test_wrapper_refuses_thin_manual_step() {
+  local dir out rc before
+  dir=$(make_split wrapper-manual)
+  before=$(cat "$dir/home/data/backlog.md")
+  out=$(wrapper_from_code "$dir" add ms-1 "Run the grants" --kind manual 2>&1)
+  rc=$?
+  expect_code 2 "$rc" "manual add with no body"
+  assert_contains "$out" "the body is empty" "the empty-body refusal did not say so"
+  out=$(wrapper_from_code "$dir" add ms-2 "Run the grants" --kind manual \
+    --body "$(printf 'Run: data/grants.sql\nWhere: DBeaver')" 2>&1)
+  rc=$?
+  expect_code 2 "$rc" "manual add with missing fields"
+  assert_contains "$out" "the body has no Expect, Check line" "the refusal did not name the missing fields"
+  assert_equals "$before" "$(cat "$dir/home/data/backlog.md")" "a refused manual add still wrote a row"
+
+  printf 'Run: data/grants.sql\nWhere: DBeaver on the reporting database\nExpect: the role exists\nCheck: the grants report lists the role\n' \
+    > "$dir/code/manual.md"
+  wrapper_from_code "$dir" add ms-3 "Run the grants" --kind=manual --body-file manual.md >/dev/null \
+    || fail "a manual add with every field was refused"
+  assert_grep "Check: the grants report lists the role" "$dir/home/data/backlog.md" "the full manual step did not land"
+  wrapper_from_code "$dir" add plain-1 "a ship with no body" --kind ship >/dev/null \
+    || fail "a non-manual add without a body was refused"
+  pass "fm-tasks-axi.sh refuses a manual step with an empty or incomplete body and names the missing fields"
+}
+
+test_captain_hold_requires_options_and_recommendation() {
+  local dir out rc
+  dir=$(make_split hold-shape)
+  run_hold() {
+    (cd "$dir/code" && FM_HOME="$dir/home" "$ROOT/bin/fm-captain-hold.sh" hold "$@")
+  }
+  out=$(run_hold call-1 --title "Pick the export format" --reason "CSV or JSON?" --report data/x/report.md 2>&1)
+  rc=$?
+  expect_code 1 "$rc" "a decision flag without options and a recommendation"
+  assert_contains "$out" "needs --options and --recommendation" "the refusal did not name the missing flags"
+  assert_no_grep "call-1" "$dir/home/data/backlog.md" "a refused decision still wrote a row"
+
+  run_hold call-1 --title "Pick the export format" --reason "CSV or JSON?" \
+    --options "CSV or JSON" --recommendation "CSV" --report data/x/report.md >/dev/null \
+    || fail "a decision with options and a recommendation was refused"
+  out=$(cd "$dir/code" && FM_HOME="$dir/home" "$WRAPPER" show call-1)
+  assert_contains "$out" 'Options: CSV or JSON' "the options did not land in the reason"
+  assert_contains "$out" 'Recommendation: CSV' "the recommendation did not land in the reason"
+  assert_contains "$out" 'Report: data/x/report.md' "the report did not land in the reason"
+
+  run_hold call-2 --title "Approve the merge" --reason "captain merge approval pending" >/dev/null \
+    || fail "a plain hold without decision flags was refused"
+  pass "fm-captain-hold.sh hold writes options, recommendation and report, refuses a partial decision, and keeps plain holds"
+}
+
 test_wrapper_single_home() {
   local dir
   dir="$TMP_ROOT/single-wrapper"
@@ -248,6 +300,8 @@ if [ "$HAVE_TASKS_AXI" = 1 ]; then
   test_wrapper_overrides_ambient_file
   test_wrapper_refusals
   test_wrapper_refuses_add_start
+  test_wrapper_refuses_thin_manual_step
+  test_captain_hold_requires_options_and_recommendation
   test_wrapper_single_home
 else
   echo "skip: tasks-axi not found; home-addressing cases not run"

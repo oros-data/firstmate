@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Behavior tests for bin/fm-glance.sh: a live worker, a live captain hold, an
-# open reported PR, a merged reported PR, and a hold whose linked PR is merged.
+# open reported PR, a merged reported PR, a hold whose linked PR is merged, and
+# the record-shape view of decisions, manual steps, and unchecked projects.
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -66,7 +67,7 @@ JSON
     for arg in "$@"; do case "$arg" in number=*) number=${arg#number=} ;; esac; done
     case "$number" in
       9|11|12|13) printf 'state=OPEN\nmerged=false\n' ;;
-      7|8) printf 'state=MERGED\nmerged=true\n' ;;
+      7|8|30) printf 'state=MERGED\nmerged=true\n' ;;
       *) exit 1 ;;
     esac
     exit 0 ;;
@@ -172,7 +173,71 @@ run_glance() {  # <home>
   local home=$1 fb
   fb=$(make_fakebin "$home")
   PATH="$fb:$PATH" FM_HOME="$home" FM_BEARINGS_NOW=2026-07-11T18:00:00Z \
-    NET_LOG="$home/net.log" "$GLANCE"
+    FM_SNAPSHOT_NOW=2026-07-11T18:00:00Z NET_LOG="$home/net.log" "$GLANCE"
+}
+
+LONG_QUESTION="The nightly export keeps every row for ninety days today. Should the retention policy keep ninety days, cut to thirty days to save storage, or keep a full year for the audit team that asked for it last week and wants an answer soon?"
+
+hold_for_captain() {  # <home> <hold-set> <hold args...>
+  local home=$1 at=$2 fb
+  shift 2
+  fb=$(make_fakebin "$home")
+  PATH="$fb:$PATH" FM_HOME="$home" FM_CAPTAIN_HOLD_NOW="$at" "$ROOT/bin/fm-captain-hold.sh" hold "$@" >/dev/null \
+    || fail "could not hold $1 for the captain"
+}
+
+make_record_fixture() {
+  local home=$TMP_ROOT/records
+  mkdir -p "$home/state" "$home/data" "$home/projects" "$home/config"
+  fm_test_tasks_toml "$home/.tasks.toml"
+  fm_git_init_commit "$home/projects/widgets"
+  git -C "$home/projects/widgets" remote add origin https://github.com/acme/widgets
+  fm_git_init_commit "$home/projects/notes"
+  cat > "$home/data/projects.md" <<'EOF'
+- widgets [direct-PR branch=fm/] - widget catalog fixture (added 2026-07-01)
+- notes [local-only] - notes with no remote (added 2026-07-01)
+- gadgets [direct-PR] - registered with no clone (added 2026-07-01)
+EOF
+  cat > "$home/data/backlog.md" <<'EOF'
+## In flight
+
+## Queued
+- [ ] old-step - Apply the grants in DBeaver (kind: manual) (since 2026-07-01)
+  Run: data/grants.sql
+  Where: DBeaver on the reporting database
+  Expect: the grants report lists the new role
+  Check: https://github.com/acme/widgets/pull/30
+- [ ] new-step - Rotate the webhook secret (kind: manual) (since 2026-07-10)
+  Run: the rotate button on the webhook settings page
+  Where: the payment provider console
+  Expect: a new secret is shown once
+  Check: the webhook delivery log shows status 200
+- [ ] thin-step - Restart the nightly job (kind: manual) (since 2026-07-11)
+
+## Done
+EOF
+  hold_for_captain "$home" 2026-07-08T09:00:00Z shaped-call --title "Pick the export format" \
+    --reason "Should the export use CSV or JSON?" \
+    --options "CSV keeps spreadsheets working; JSON keeps nested fields" \
+    --recommendation "CSV, because the export opens in a spreadsheet" \
+    --report data/export-scout/report.md
+  hold_for_captain "$home" 2026-07-11T09:00:00Z long-call --title "Choose the retention policy" \
+    --reason "$LONG_QUESTION"
+  printf '%s\n' "$home"
+}
+
+RECORD_OUT=
+RECORD_HOME=
+RECORD_BACKLOG=
+setup_records() {
+  [ -z "$RECORD_OUT" ] || return 0
+  RECORD_HOME=$(make_record_fixture)
+  RECORD_BACKLOG=$(cat "$RECORD_HOME/data/backlog.md")
+  RECORD_OUT=$(run_glance "$RECORD_HOME") || fail "fm-glance exited non-zero on the record fixture: $RECORD_OUT"
+}
+
+line_after() {  # <output> <line>
+  printf '%s\n' "$1" | awk -v want="$2" 'found { print; exit } $0 == want { found = 1 }'
 }
 
 OUT=
@@ -297,7 +362,76 @@ test_manual_steps_come_last() {
   pass "the manual steps part is printed after the reviews part"
 }
 
+test_shaped_decision_shows_age_options_and_report() {
+  setup_records
+  local line="- Pick the export format: Should the export use CSV or JSON? (open 3 days)"
+  assert_contains "$RECORD_OUT" "Your decisions: 2 open decisions" "decision count line"
+  assert_contains "$RECORD_OUT" "$line" "shaped decision line with its age"
+  assert_equals "  Options: CSV keeps spreadsheets working; JSON keeps nested fields Recommendation: CSV, because the export opens in a spreadsheet" \
+    "$(line_after "$RECORD_OUT" "$line")" "options and recommendation line"
+  assert_contains "$RECORD_OUT" "  Report: data/export-scout/report.md" "report line"
+  pass "a decision filed in the record shape shows its age, options, recommendation and report"
+}
+
+decision_block() {  # <output> <first-line-prefix>
+  printf '%s\n' "$1" | awk -v want="$2" '
+    index($0, want) == 1 { on = 1; print; next }
+    on && /^  / && $0 != "  no details recorded" { print; next }
+    on { exit }'
+}
+
+test_long_decision_wraps_at_word_boundaries() {
+  setup_records
+  local block joined narrow kept full="Choose the retention policy: $LONG_QUESTION"
+  block=$(decision_block "$RECORD_OUT" "- Choose the retention policy:")
+  [ "$(printf '%s\n' "$block" | wc -l | tr -d ' ')" -gt 1 ] || fail "the long decision did not wrap, so the test proves nothing"
+  printf '%s\n' "$block" | awk 'length($0) > 200 { exit 1 }' || fail "a decision line is over the 200 bound: $block"
+  joined=$(printf '%s\n' "$block" | sed 's/^[-  ] //' | sed 's/^ //' | paste -sd ' ' -)
+  assert_equals "$full (open since today)" "$joined" "the full question is visible across the wrapped lines"
+  assert_equals "  no details recorded" \
+    "$(line_after "$RECORD_OUT" "$(printf '%s\n' "$block" | tail -n 1)")" "a decision without options is marked"
+
+  narrow=$(FM_GLANCE_WIDTH=60 run_glance "$RECORD_HOME") || fail "fm-glance failed at width 60"
+  block=$(decision_block "$narrow" "- Choose the retention policy:")
+  assert_equals 3 "$(printf '%s\n' "$block" | wc -l | tr -d ' ')" "a very long question is bounded to three lines"
+  printf '%s\n' "$block" | awk 'length($0) > 60 { exit 1 }' || fail "a decision line is over the 60 bound: $block"
+  kept=$(printf '%s\n' "$block" | sed 's/^[-  ] //' | sed 's/^ //' | paste -sd ' ' -)
+  kept=${kept% (open since today)}
+  kept=${kept%…}
+  kept=${kept% }
+  case "$full" in
+    "$kept "*) ;;
+    *) fail "the bounded question was not cut at a word boundary: $block" ;;
+  esac
+  pass "a long decision wraps at word boundaries, shows its full question within the bound, and says no details recorded"
+}
+
+test_manual_steps_show_age_check_and_staleness() {
+  setup_records
+  assert_contains "$RECORD_OUT" "Manual steps on you: 3 open steps" "manual count line"
+  assert_equals "  Check: https://github.com/acme/widgets/pull/30 - probably done: confirm" \
+    "$(line_after "$RECORD_OUT" "- Apply the grants in DBeaver (open 10 days, still needed?)")" \
+    "an old step whose check PR merged"
+  assert_equals "  Check: the webhook delivery log shows status 200" \
+    "$(line_after "$RECORD_OUT" "- Rotate the webhook secret (open 1 day)")" "a recent step names its check"
+  assert_equals "  no details recorded" \
+    "$(line_after "$RECORD_OUT" "- Restart the nightly job (open since today)")" "an empty step is marked"
+  assert_equals "$RECORD_BACKLOG" "$(cat "$RECORD_HOME/data/backlog.md")" "glance changed the backlog"
+  pass "manual steps show age, their check, still needed?, probably done, and no details, without changing a record"
+}
+
+test_unchecked_projects_are_named() {
+  setup_records
+  assert_contains "$RECORD_OUT" "PRs were not checked for notes (its local copy has no GitHub remote), gadgets (no local copy)." \
+    "the skipped projects and reasons"
+  pass "the projects whose PRs were not checked are named with the reason"
+}
+
 fm_test_run \
+  test_shaped_decision_shows_age_options_and_report \
+  test_long_decision_wraps_at_word_boundaries \
+  test_manual_steps_show_age_check_and_staleness \
+  test_unchecked_projects_are_named \
   test_live_worker_runs_now \
   test_live_hold_is_a_decision \
   test_hold_with_merged_pr_is_a_record_to_close \

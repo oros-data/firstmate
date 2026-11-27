@@ -7,7 +7,11 @@
 #                   responding. Finished workers, workers parked on a PR
 #                   review, and workers whose current declared status line is
 #                   done with a PR URL are left out; their PRs are review items.
-#   Your decisions - every live captain hold with its question and options.
+#   Your decisions - every live captain hold with its question and how long
+#                   it has been held, then its Options and Recommendation line
+#                   and its Report line in the shape docs/configuration.md
+#                   "Record shapes" owns, or "no details recorded" when the
+#                   reason lacks options or a recommendation.
 #                   A hold whose structured PR links are all merged or closed
 #                   moves to a separate "Records to close" list, so a stale
 #                   record is visible instead of shown as open or hidden.
@@ -21,13 +25,22 @@
 #                   CI checks, or draft. A validation run parked after its
 #                   worker declared done does not make the PR read as in
 #                   validation. Merged and closed PRs are left out.
-#   Manual steps on you - one line per open backlog item of kind manual, in
-#                   Queued or In flight: the title in plain words, no task id.
+#   Manual steps on you - every open backlog item of kind manual, in Queued
+#                   or In flight: the title in plain words, no task id, how
+#                   long it has been open, and "still needed?" from 3 days
+#                   open. A second line names its Check, or says "no details
+#                   recorded" for an empty body or "no check recorded". A Check
+#                   that names a PR that is merged or closed adds "probably
+#                   done: confirm"; the record itself never changes.
 #                   Firstmate files one whenever it asks the captain to run
 #                   something by hand, with
 #                   bin/fm-tasks-axi.sh add <id> '<title>' --kind manual, and
 #                   closes it with tasks-axi done when the captain confirms.
 # Every part has a count line, and an empty part says so in one sentence.
+# A decision question wraps at word boundaries onto at most three lines of
+# FM_GLANCE_WIDTH; any other line longer than FM_GLANCE_WIDTH ends at a
+# sentence or a word boundary.
+# A registered project whose PRs were not listed is named with its reason.
 #
 # Facts come only from existing readers, each read once:
 #   - bin/fm-fleet-snapshot.sh --json: workers with their bin/fm-crew-state.sh
@@ -42,8 +55,8 @@
 #   - gh, bounded by FM_GLANCE_GH_TIMEOUT per call and FM_GLANCE_JOBS
 #     concurrent calls: one `gh api user` call, one `gh pr list --state open`
 #     call per repository, and one fm_pr_github_read_record (bin/fm-pr-lib.sh)
-#     call only for a decision-linked PR that is not open, or for a recorded
-#     PR whose repository list failed or was capped.
+#     call only for a decision-linked or manual-Check PR that is not open, or
+#     for a recorded PR whose repository list failed or was capped.
 # The snapshot and the repository lists run at the same time. A repository or
 # PR that cannot be read is reported in the output, never shown as ready.
 #
@@ -88,6 +101,7 @@ GH_TIMEOUT=$(positive_or "${FM_GLANCE_GH_TIMEOUT:-}" 15)
 JOBS=$(positive_or "${FM_GLANCE_JOBS:-}" 8)
 PR_LIMIT=$(positive_or "${FM_GLANCE_PR_LIMIT:-}" 100)
 WIDTH=$(positive_or "${FM_GLANCE_WIDTH:-}" 200)
+MANUAL_STALE_DAYS=3
 
 command -v jq >/dev/null 2>&1 || { echo "fm-glance: jq not found" >&2; exit 1; }
 
@@ -170,7 +184,7 @@ list_repos() {  # <slug-file> <index-prefix>
 }
 
 registry_repos() {
-  local registry=$DATA/projects.md line name dir url slug prefix
+  local registry=$DATA/projects.md line name dir url slug prefix found
   [ -f "$registry" ] || return 0
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in '- '*) ;; *) continue ;; esac
@@ -179,14 +193,20 @@ registry_repos() {
     name=${name%% - *}
     [ -n "$name" ] || continue
     url=''
+    found=0
     for dir in "$PROJECTS/$name" $(printf '%s\n' "$line" | grep -Eo '/[^[:space:],;()]+' | awk -F/ -v n="$name" '$NF == n'); do
       [ -d "$dir" ] || continue
+      found=1
       url=$(git -C "$dir" remote get-url origin 2>/dev/null) && break
       url=''
     done
     slug=$(repo_slug "$url")
     if [ -z "$slug" ]; then
-      printf '%s\t\t\n' "$name"
+      if [ "$found" = 1 ]; then
+        printf '%s\t\t\tits local copy has no GitHub remote\n' "$name"
+      else
+        printf '%s\t\t\tno local copy\n' "$name"
+      fi
       continue
     fi
     prefix=$("$SCRIPT_DIR/fm-project-mode.sh" --branch-prefix "$name" 2>/dev/null) || prefix=''
@@ -251,13 +271,17 @@ jq -r --slurpfile lists "$WORK/lists.json" '
   | ([ .backlog.records[] | select(.structured and .hold_bucket == "live") | (.links // [])[]
        | select(test("/(pull|-/merge_requests)/[0-9]+$")) ] | unique) as $hold_urls
   | ([ .tasks[] | select(.kind != "secondmate") | .pr.url // empty ] | unique) as $task_urls
+  | ([ .backlog.records[] | select(.structured and .kind == "manual" and (.state == "queued" or .state == "in_flight"))
+       | (.body_lines // [])[] | select(test("^Check:"))
+       | [scan("https://[^[:space:],\"<>)]+/(?:pull|-/merge_requests)/[0-9]+")][] ] | unique) as $manual_urls
   | def repo_of: (capture("https://github\\.com/(?<r>[^/]+/[^/]+)/pull/") | .r) // "";
     ( $hold_urls[] | . as $u | select(($open | index($u)) == null) ),
+    ( $manual_urls[] | . as $u | select(($open | index($u)) == null) ),
     ( $task_urls[] | . as $u | select(($open | index($u)) == null)
       | select((repo_of as $r | $complete | index($r)) == null) )
 ' "$WORK/snap.json" | awk 'NF && !seen[$0]++' > "$WORK/state-urls"
 
-jq -R 'split("\t") | {name:.[0], repo:(.[1] // ""), prefix:(.[2] // "")}' "$WORK/registry.tsv" \
+jq -R 'split("\t") | {name:.[0], repo:(.[1] // ""), prefix:(.[2] // ""), reason:(.[3] // "")}' "$WORK/registry.tsv" \
   | jq -s '.' > "$WORK/registry.json"
 jq --slurpfile lists "$WORK/lists.json" --slurpfile registry "$WORK/registry.json" --arg viewer "$VIEWER" '
   def is_pr_url: test("^https://[^[:space:]]+/(pull|-/merge_requests)/[0-9]+$");
@@ -322,8 +346,34 @@ jq -r \
   --slurpfile declared "$WORK/declared.json" \
   --slurpfile registry "$WORK/registry.json" \
   --arg viewer "$VIEWER" \
+  --argjson stale "$MANUAL_STALE_DAYS" \
   --argjson width "$WIDTH" '
-  def fit: gsub("\\s+"; " ") | if length > $width then .[:($width - 1)] + "…" else . end;
+  def fit_to($w):
+    gsub("\\s+"; " ")
+    | if length <= $w then .
+      else .[:($w - 1)] as $c
+        | ([$c | match("[.?!] "; "g") | .offset] | last) as $s
+        | if $s != null and $s >= ($w / 2) then $c[:($s + 1)] + " …"
+          else ($c | rindex(" ")) as $sp | (if $sp != null and $sp > 0 then $c[:$sp] else $c end) + "…" end
+      end;
+  def fit: fit_to($width);
+  def with_suffix($s): fit_to($width - ($s | length)) + $s;
+  def detail($s): "  " + fit_to($width - 2 - ($s | length)) + $s;
+  def wrapped($s):
+    ($width - 2 - ($s | length)) as $w
+    | (gsub("\\s+"; " ") | reduce (split(" ")[] | select(. != "")) as $word ([];
+        if length > 0 and ((.[-1] | length) + 1 + ($word | length)) <= $w then .[-1] += " " + $word
+        else . + [$word] end)) as $all
+    | (if ($all | length) > 3 then $all[:2] + [($all[2:] | join(" ") | fit_to($w))] else $all end) as $lines
+    | range(0; $lines | length) as $i
+    | (if $i == 0 then "- " else "  " end) + $lines[$i] + (if $i == ($lines | length) - 1 then $s else "" end);
+  def age_text($d):
+    if $d == null then null elif $d <= 0 then "open since today" elif $d == 1 then "open 1 day" else "open \($d) days" end;
+  def flat: gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "");
+  def labeled($label):
+    (flat | capture($label + ":\\s*(?<v>.*?)\\s*(?:(?:Options|Recommendation|Report):|$)") | .v | select(. != "")) // null;
+  def question_part: flat | sub("\\s*(?:Options|Recommendation|Report):.*$"; "");
+  def pr_urls: [scan("https://[^[:space:],\"<>)]+/(?:pull|-/merge_requests)/[0-9]+")];
   def short: gsub("\\s+"; " ") | if length > 90 then .[:89] + "…" else . end;
   def plural($n; $one; $many): "\($n) " + (if $n == 1 then $one else $many end);
   def project_of: if . == null or . == "" then null else (split("/") | map(select(. != "")) | .[-1]) end;
@@ -378,7 +428,12 @@ jq -r \
   | ([ .backlog.records[] | select(.structured and .hold_bucket == "live")
        | ([ (.links // [])[] | select(is_pr_url) ] | unique) as $urls
        | ($urls | map({url:., state:live_state(.)})) as $checked
-       | {question:(.title + ": " + (.hold_reason // "captain decision pending")),
+       | ((.hold_reason // "") | if test("[^[:space:]]") then . else "captain decision pending" end) as $reason
+       | {question:(.title + ": " + ($reason | question_part)),
+          age:age_text(.hold_age_days), local:true,
+          options:($reason | labeled("Options")),
+          recommendation:($reason | labeled("Recommendation")),
+          report:($reason | labeled("Report")),
           urls:$checked,
           settled:(($checked | length) > 0 and all($checked[]; .state == "MERGED" or .state == "CLOSED" or .state == "GONE"))} ]
      + [ (.secondmate_current.records // [])[] | .decisions_open[]?
@@ -404,10 +459,13 @@ jq -r \
                   elif $ck == "none" then "no CI checks"
                   else "checks could not be read" end)} ]
      | sort_by(.project, .number)) as $reviews
-  | ([ .backlog.records[] | select(.structured and .kind == "manual" and (.state == "queued" or .state == "in_flight")) | .title ]) as $manual
+  | ([ .backlog.records[] | select(.structured and .kind == "manual" and (.state == "queued" or .state == "in_flight"))
+       | ([ (.body_lines // [])[] | select(test("^Check:")) | sub("^Check:\\s*"; "") ] | .[0] // null) as $check
+       | {title, age:.hold_age_days, empty:((.body_lines // []) | length == 0), check:$check,
+          done:($check != null and any(($check | pr_urls)[]; live_state(.) as $s | $s == "MERGED" or $s == "CLOSED" or $s == "GONE"))} ]) as $manual
   | ([ $task_urls[] | select(live_state(.) == "UNKNOWN") ] | unique) as $unchecked
   | ([ $task_urls[] | select(live_state(.) as $s | $s == "MERGED" or $s == "CLOSED" or $s == "GONE") ] | unique | length) as $gone
-  | ([ $registry[0][] | select(.repo == "") ] | length) as $no_repo
+  | ([ $registry[0][] | select(.repo == "") | .name + " (" + (if .reason == "" then "no local copy" else .reason end) + ")" ]) as $no_repo
   | [
       "Running now: " + plural($running | length; "worker"; "workers")
         + (if ($running | length) > 0 then
@@ -420,7 +478,13 @@ jq -r \
       "",
       "Your decisions: " + plural($live_holds | length; "open decision"; "open decisions"),
       (if ($live_holds | length) == 0 then "No decisions are waiting on you."
-       else ($live_holds[] | ("- " + .question) | fit) end),
+       else ($live_holds[]
+             | (if .age == null then "" else " (" + .age + ")" end) as $age
+             | (.question | wrapped($age)),
+               (if (.local | not) then empty
+                elif .options == null or .recommendation == null then "  no details recorded"
+                else ("Options: " + .options + " Recommendation: " + .recommendation | detail("")) end),
+               (if .report == null then empty else ("Report: " + .report | detail("")) end)) end),
       (if ($stale_holds | length) > 0 then
          "",
          "Records to close: " + plural($stale_holds | length; "decision"; "decisions") + " whose linked PR is already merged or closed",
@@ -434,11 +498,18 @@ jq -r \
        else ($reviews[] | "- " + .url + " (" + .project + ") - " + (.what | short) + ": " + .status) end),
       ($unchecked[] | "- " + . + ": could not check its state on GitHub"),
       (if ($failed_repos | length) > 0 then "Could not list open PRs for " + ($failed_repos | join(", ")) + "." else empty end),
-      (if $no_repo > 0 then plural($no_repo; "registered project has"; "registered projects have") + " no local copy with a GitHub remote, so " + (if $no_repo == 1 then "its" else "their" end) + " PRs were not checked." else empty end),
+      (if ($no_repo | length) > 0 then "PRs were not checked for " + ($no_repo | join(", ")) + "." else empty end),
       "",
       "Manual steps on you: " + plural($manual | length; "open step"; "open steps"),
       (if ($manual | length) == 0 then "No manual steps are waiting on you."
-       else ($manual[] | ("- " + .) | fit) end)
+       else ($manual[]
+             | ([age_text(.age), (if .age != null and .age >= $stale then "still needed?" else empty end)] | map(select(. != null))) as $notes
+             | (if ($notes | length) == 0 then "" else " (" + ($notes | join(", ")) + ")" end) as $open_for
+             | (if .done then " - probably done: confirm" else "" end) as $done
+             | ("- " + .title | with_suffix($open_for)),
+               (if .empty then "  no details recorded"
+                elif .check == null then "  no check recorded"
+                else ("Check: " + .check | detail($done)) end)) end)
     ]
   | .[]
 ' "$WORK/snap.json"
