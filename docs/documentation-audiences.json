@@ -146,6 +146,14 @@
       "audience": "agent-runtime"
     },
     {
+      "path": ".agents/skills/remote-backlog/SKILL.md",
+      "audience": "agent-runtime"
+    },
+    {
+      "path": ".agents/skills/remote-backlog/references/zoho.md",
+      "audience": "agent-runtime"
+    },
+    {
       "path": ".agents/skills/bootstrap-diagnostics/SKILL.md",
       "audience": "agent-runtime"
     },
