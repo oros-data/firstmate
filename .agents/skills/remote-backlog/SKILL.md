@@ -70,8 +70,12 @@ Add it when the work is dispatched and remove it when the local item closes.
 - Running work stays local, because spawn and cleanup need the local item; the tracker task mirrors its state and PR URL.
 - A captain decision that gates running or next work stays a local captain hold; when a tracker task already exists, link it.
 - A manual step for one of firstmate's PRs stays local.
-- Queued work not dispatched soon, follow-ups, ideas, and decisions that gate nothing go to the tracker.
+- Queued work not dispatched soon, follow-ups, and ideas go to the tracker.
   Find or create the task, copy the essential body text into it, then close the local row with `done --note "moved to <provider> <display id> <task id>"`.
+- A decision that gates no running work stays local until the captain says `send` it to remote-backlog.
+  On `send`, create the tracker task under the explicit task list rules and copy the essential body text into it.
+  Then close the local row with a note that names no `Remote:` link, keep no other record, and do not track it again.
+  A later tracker fetch or review brings it back.
 - Never file a local row whose only job is to create a tracker task.
 
 ## Duplicates
@@ -81,6 +85,9 @@ Also check local rows with a `Remote:` line.
 When a match exists, link to it instead of creating; when unsure, ask the captain with the candidate display id.
 
 ## Approval
+
+Firstmate creates and updates tracker tasks without a permission prompt, because the captain allowed it.
+The rules below still hold for other people's tasks, owner changes, batches and new lists.
 
 No approval is needed for:
 
