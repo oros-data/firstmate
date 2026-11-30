@@ -595,6 +595,16 @@ Run every routine Firstmate backlog command through [`bin/fm-tasks-axi.sh`](../b
 Like lifecycle transitions, it addresses this home's backlog and archive from any working directory.
 Bootstrap reports a code-root `data/backlog.md` or `data/done-archive.md` that is not this home's own file as a `BACKLOG_RECONCILE: code-root ...` line, even in a read-only session.
 
+## Remote backlog provider (config/remote-backlog)
+
+The optional local, gitignored `config/remote-backlog` file names the remote project tracker that the [`remote-backlog`](../.agents/skills/remote-backlog/SKILL.md) skill uses.
+The file has one line, the provider name.
+The only supported value is `zoho`.
+When the file is absent, empty, or has any other value, the skill refuses every tracker action and names the line to write: `zoho` as the only line of `config/remote-backlog`.
+The skill never guesses a provider.
+Private tracker ids stay in the private reference `data/zoho-sync.md`, never in this file.
+The file takes effect on the next tracker action and is not inherited by secondmate homes.
+
 ## Runtime backend (config/backend / FM_BACKEND)
 
 For spawn-capable adapters, the runtime session-provider backend controls where task windows/endpoints are created, captured, sent to, watched, and killed.
