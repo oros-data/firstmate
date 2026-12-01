@@ -411,7 +411,11 @@ jq -r \
       else "UNKNOWN" end;
     ([ .tasks[] | select(.kind != "secondmate") ]) as $tasks
   | ([ $tasks[] | select(((.current_state.source // "") == "review-park") or (($declared[0][.id] // "") | declared_done_with_pr)) | .id ]) as $handed_in
-  | ([ $tasks[] | select(.pr.url != null) | {key:.pr.url, value:.} ]
+  | ([ $tasks[] | select(.pr.url != null and .pr.source == "meta") | {key:.pr.url, value:.} ]
+     + [ . as $snap | $tasks[] | . as $t
+         | ([ $snap.backlog.records[] | select(.structured and .id == $t.id) | (.links // [])[] | select(is_pr_url) ] | unique[]?)
+         | {key:., value:$t} ]
+     + [ $tasks[] | select(.pr.url != null and .pr.source != "meta") | {key:.pr.url, value:.} ]
      + [ $tasks[] | . as $t | (.current_state.detail // "") | [scan("https://[^[:space:],\"<>)]+/(?:pull|-/merge_requests)/[0-9]+")][] | {key:., value:$t} ]
      | reverse | from_entries) as $task_by_url
   | ([ $tasks[]

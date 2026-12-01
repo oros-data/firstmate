@@ -316,6 +316,17 @@ test_open_pr_without_task_record_is_a_review() {
   pass "an open captain PR with no task record is found live and listed"
 }
 
+test_pr_line_uses_the_owning_task_title() {
+  local home out
+  home=$(make_fixture owner)
+  printf -- '- [ ] a-scout - widgets: Scout the export base (repo: widgets) (kind: scout) (since 2026-07-11)\n' >> "$home/data/backlog.md"
+  write_task "$home" a-scout idle 'done: findings only mention https://github.com/acme/widgets/pull/9'
+  out=$(run_glance "$home") || fail "fm-glance exited non-zero: $out"
+  assert_contains "$out" "- https://github.com/acme/widgets/pull/9 (widgets) - Add the export button: ready for merge" "owner title"
+  assert_not_contains "$out" "Scout the export base: " "a task whose text only names the PR"
+  pass "a PR line uses the title of the task that owns the PR, not a task that names it"
+}
+
 test_no_internal_terms() {
   setup_once
   local term
@@ -440,6 +451,7 @@ fm_test_run \
   test_handed_in_pr_with_parked_ci_step_is_a_review \
   test_review_parked_worker_is_a_review \
   test_open_pr_without_task_record_is_a_review \
+  test_pr_line_uses_the_owning_task_title \
   test_no_internal_terms \
   test_empty_fleet_says_so \
   test_open_manual_item_is_a_manual_step \
