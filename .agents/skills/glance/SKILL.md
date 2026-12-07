@@ -13,6 +13,7 @@ Its header owns which records it reads, how it checks each PR on GitHub, and eve
 
 Relay the output to the captain in chat as the four parts it prints (Running now, Your decisions, Your reviews, Manual steps on you), in the same order, with each count line.
 Manual steps are the backlog items of kind `manual` that firstmate files, in the shape `docs/configuration.md` "Record shapes" owns, whenever it asks the captain to run something by hand.
+PR review and merge are not manual steps, testing steps are never filed as manual, and the part reads None when there are none.
 Keep every PR URL exactly as printed.
 Keep the "Records to close" list when it is present, because it shows decisions whose linked PR already ended.
 Keep each age, detail line, and "still needed?", "probably done: confirm", or "no details recorded" mark, because they show which records may be stale or thin.

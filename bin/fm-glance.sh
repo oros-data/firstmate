@@ -36,7 +36,10 @@
 #                   something by hand, with
 #                   bin/fm-tasks-axi.sh add <id> '<title>' --kind manual, and
 #                   closes it with tasks-axi done when the captain confirms.
-# Every part has a count line, and an empty part says so in one sentence.
+#                   PR review and merge are not manual steps, and testing steps
+#                   are never filed as manual. With none, the part reads None.
+# Every part has a count line, and an empty part says so in one sentence,
+# except Manual steps on you, which reads None.
 # A decision question wraps at word boundaries onto at most three lines of
 # FM_GLANCE_WIDTH; any other line longer than FM_GLANCE_WIDTH ends at a
 # sentence or a word boundary.
@@ -505,7 +508,7 @@ jq -r \
       (if ($no_repo | length) > 0 then "PRs were not checked for " + ($no_repo | join(", ")) + "." else empty end),
       "",
       "Manual steps on you: " + plural($manual | length; "open step"; "open steps"),
-      (if ($manual | length) == 0 then "No manual steps are waiting on you."
+      (if ($manual | length) == 0 then "None"
        else ($manual[]
              | ([age_text(.age), (if .age != null and .age >= $stale then "still needed?" else empty end)] | map(select(. != null))) as $notes
              | (if ($notes | length) == 0 then "" else " (" + ($notes | join(", ")) + ")" end) as $open_for
