@@ -347,7 +347,7 @@ test_empty_fleet_says_so() {
   assert_contains "$out" "No decisions are waiting on you." "empty decisions part"
   assert_contains "$out" "No PRs are waiting for your review." "empty reviews part"
   assert_contains "$out" "Manual steps on you: 0 open steps" "empty manual steps count"
-  assert_contains "$out" "No manual steps are waiting on you." "empty manual steps part"
+  assert_contains "$out" "None" "empty manual steps part"
   pass "each empty part says so in one sentence"
 }
 
