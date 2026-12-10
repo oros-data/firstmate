@@ -713,6 +713,13 @@ IFS= read -r -d '' SHARED_NO_CD_RULE <<'EOF' || true
 EOF
 SHARED_NO_CD_RULE=${SHARED_NO_CD_RULE%$'\n'}
 
+IFS= read -r -d '' SHARED_SECRETS_RULE <<'EOF' || true
+9. To act on an external service, use credentials only through `bin/with-secrets` from firstmate-secrets.
+   Never ask the captain to paste a value, and never read, print, or copy a secret value, an encrypted file, or the age key.
+   If a credential is missing, append `blocked [at=<epoch>]: {the missing credential}` and stop; firstmate arranges it.
+EOF
+SHARED_SECRETS_RULE=${SHARED_SECRETS_RULE%$'\n'}
+
 if [ -n "$BASE_BRANCH" ]; then
   SETUP_BASE="You are in a disposable git worktree of $REPO, at a detached HEAD on a clean copy of its base branch.
 Base branch: $BASE_BRANCH"
@@ -761,6 +768,7 @@ $CREWMATE_PAUSE_INSTRUCTIONS
    Firstmate's reply normally writes that closing line at answer time; when a blocker or wait clears WITHOUT a firstmate reply, append \`resolved [at=<epoch>]: {how it cleared}\` yourself (same \`[key=<slug>]\` if you opened it with one) as you resume.
 $SHARED_INFRA_RULE
 $SHARED_NO_CD_RULE
+$SHARED_SECRETS_RULE
 
 $WAIT_BLOCK$INBOX_SECTION
 
@@ -846,6 +854,7 @@ $ASK_USER_BLOCK
    Firstmate's reply normally writes that closing line at answer time; when a blocker or wait clears WITHOUT a firstmate reply, append \`resolved [at=<epoch>]: {how it cleared}\` yourself (same \`[key=<slug>]\` if you opened it with one) as you resume.
 $SHARED_INFRA_RULE
 $SHARED_NO_CD_RULE
+$SHARED_SECRETS_RULE
 
 $WAIT_BLOCK$INBOX_SECTION
 

@@ -66,6 +66,13 @@ Full detail on every feature lives in [docs/architecture.md](docs/architecture.m
 The first mate detects supported missing or outdated tools and offers their install or upgrade after you approve.
 Backend-specific setup is linked in [Documentation](#documentation).
 
+### External credentials
+
+On this fork, [firstmate-secrets](https://github.com/oros-data/firstmate-secrets) is the standard way to hold the credentials a first mate needs to act on external services.
+It is a private SOPS and age encrypted store with a `bin/with-secrets` wrapper.
+Workers use credentials only through that wrapper and never read a secret value.
+Set it up as an optional companion by following [Firstmate secrets](docs/configuration.md#firstmate-secrets-configfirstmate-secrets) and the repository's own documentation.
+
 ### Recommended harnesses
 
 **Claude Code, Grok, and Pi are equal co-primary recommendations** for running the primary firstmate session, with `pi-signed` supported as Pi's distinct signed-wrapper identity.
