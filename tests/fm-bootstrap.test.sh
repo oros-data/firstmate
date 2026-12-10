@@ -834,6 +834,63 @@ ROWS
   pass "bootstrap separates an absent quota-axi from one below its version floor"
 }
 
+test_firstmate_secrets_companion_reports() {
+  local case_dir fakebin home clone origin other out base
+  case_dir="$TMP_ROOT/firstmate-secrets"
+  home="$case_dir/home"
+  clone="$case_dir/clone"
+  origin="$case_dir/origin.git"
+  other="$case_dir/other"
+  mkdir -p "$home/config"
+  printf '%s\n' manual > "$home/config/backlog-backend"
+  fakebin=$(make_fake_toolchain "$case_dir")
+  fm_fake_exit0 "$fakebin" sops age
+  run_secrets_case() {
+    PATH="$fakebin:$1" FM_HOME="$home" FM_ROOT_OVERRIDE="$home" FM_FAKE_TREEHOUSE_LEASE_HELP=1 "$ROOT/bin/fm-bootstrap.sh"
+  }
+
+  out=$(run_secrets_case "$BASE_PATH")
+  [ -z "$out" ] || fail "absent pointer must stay silent, got: $out"
+
+  printf '%s\n' "$clone" > "$home/config/firstmate-secrets"
+  out=$(run_secrets_case "$BASE_PATH")
+  [ "$out" = "MISSING: firstmate-secrets (install: git clone https://github.com/oros-data/firstmate-secrets $clone)" ] \
+    || fail "missing clone: got: $out"
+
+  git init -q --bare "$origin"
+  git clone -q "$origin" "$clone" 2>/dev/null
+  git -C "$clone" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m one
+  git -C "$clone" push -q origin HEAD 2>/dev/null
+  out=$(run_secrets_case "$BASE_PATH")
+  [ "$out" = "MISSING: with-secrets (expected executable $clone/bin/with-secrets; update: git -C $clone pull --ff-only)" ] \
+    || fail "missing wrapper: got: $out"
+
+  mkdir -p "$clone/bin"
+  printf '#!/bin/sh\nexit 0\n' > "$clone/bin/with-secrets"
+  chmod +x "$clone/bin/with-secrets"
+  out=$(run_secrets_case "$BASE_PATH")
+  [ -z "$out" ] || fail "complete companion must stay silent, got: $out"
+
+  base=$(fm_test_base_path_sans "$BASE_PATH" sops age)
+  rm -f "$fakebin/sops" "$fakebin/age"
+  out=$(run_secrets_case "$base")
+  [ "$out" = "MISSING: sops (install: brew install sops  # or the platform's package manager)
+MISSING: age (install: brew install age  # or the platform's package manager)" ] \
+    || fail "missing sops and age: got: $out"
+  fm_fake_exit0 "$fakebin" sops age
+
+  git clone -q "$origin" "$other" 2>/dev/null
+  git -C "$other" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m two
+  git -C "$other" push -q origin HEAD 2>/dev/null
+  out=$(run_secrets_case "$BASE_PATH")
+  [ -z "$out" ] || fail "an unfetched remote commit must not report, got: $out"
+  git -C "$clone" fetch -q origin
+  out=$(run_secrets_case "$BASE_PATH")
+  [ "$out" = "OUTDATED: firstmate-secrets (behind its remote by 1 commit(s); upgrade: git -C $clone pull --ff-only)" ] \
+    || fail "behind clone: got: $out"
+  pass "bootstrap treats firstmate-secrets as an optional companion"
+}
+
 test_git_is_required_with_supported_install_instruction() {
   local case_dir fakebin bash_env out expected
   case_dir="$TMP_ROOT/git-required"
@@ -2001,6 +2058,7 @@ test_gh_axi_min_version
 test_lavish_axi_min_version
 test_tasks_axi_min_version
 test_quota_axi_min_version
+test_firstmate_secrets_companion_reports
 test_git_is_required_with_supported_install_instruction
 test_orca_backend_gates_orca_tool_only_when_selected
 test_session_provider_backends_do_not_require_tmux

@@ -1729,6 +1729,13 @@ test_crewmate_scaffolds_forbid_pool_administration() {
     || fail "scout brief leading-cd rule is missing or differs from the ship brief"
   assert_grep "every sub-agent you launch" "$brief" "scout brief did not pass the leading-cd rule to sub-agents"
 
+  ship_secrets_rule=$(awk '/^9\. To act on an external service/,/^$/' "$home/data/brief-pool-no-mistakes/brief.md")
+  scout_secrets_rule=$(awk '/^9\. To act on an external service/,/^$/' "$brief")
+  [ -n "$ship_secrets_rule" ] || fail "ship brief emitted no firstmate-secrets rule"
+  [ "$ship_secrets_rule" = "$scout_secrets_rule" ] \
+    || fail "scout brief firstmate-secrets rule is missing or differs from the ship brief"
+  assert_grep 'bin/with-secrets' "$brief" "scout brief did not name the secrets wrapper"
+
   # The daemon half of the rule survived the fold.
   assert_grep "no-mistakes" "$brief" "scout brief lost the shared no-mistakes daemon rule"
   # shellcheck disable=SC2016 # Literal backticks and braces must remain unexpanded.
