@@ -869,7 +869,7 @@ secondmate_handoff_detect() {
 
 install_cmd() {
   case "$1" in
-    tmux|node|git|gh|curl|jq|orca|zellij) echo "brew install $1  # or the platform's package manager" ;;
+    tmux|node|git|gh|curl|jq|orca|zellij|sops|age) echo "brew install $1  # or the platform's package manager" ;;
     cmux) echo "brew install --cask cmux  # or see https://cmux.com" ;;
     hc) echo "bin/fm-install-hc.sh <dir> && add <dir> to PATH  # or see docs/hc-backend.md" ;;
     treehouse) echo "curl -fsSL https://kunchenguid.github.io/treehouse/install.sh | sh" ;;
@@ -1668,6 +1668,28 @@ treehouse_pool_report() {
 # shellcheck source=bin/fm-record-hygiene-lib.sh
 . "$SCRIPT_DIR/fm-record-hygiene-lib.sh"
 
+firstmate_secrets_report() {
+  local pointer=$CONFIG/firstmate-secrets clone behind tool
+  [ -f "$pointer" ] || return 0
+  clone=$(tr -d '\r' < "$pointer" | sed -n '1{s/^[[:space:]]*//;s/[[:space:]]*$//;p;}')
+  [ -n "$clone" ] || return 0
+  case "$clone" in "~/"*) clone=$HOME/${clone#"~/"} ;; esac
+  if [ ! -d "$clone" ]; then
+    echo "MISSING: firstmate-secrets (install: git clone https://github.com/oros-data/firstmate-secrets $clone)"
+    return 0
+  fi
+  if [ ! -x "$clone/bin/with-secrets" ]; then
+    echo "MISSING: with-secrets (expected executable $clone/bin/with-secrets; update: git -C $clone pull --ff-only)"
+  fi
+  for tool in sops age; do
+    command -v "$tool" >/dev/null 2>&1 || echo "MISSING: $tool (install: $(install_cmd "$tool"))"
+  done
+  behind=$(git -C "$clone" rev-list --count 'HEAD..@{upstream}' 2>/dev/null) || behind=
+  case "$behind" in ''|0|*[!0-9]*) ;; *)
+    echo "OUTDATED: firstmate-secrets (behind its remote by $behind commit(s); upgrade: git -C $clone pull --ff-only)" ;;
+  esac
+}
+
 detect_local_config() {
   # Opt-in only: without the flag bootstrap reads no Treehouse state.
   [ ! -e "$CONFIG/treehouse-pool-report" ] || treehouse_pool_report
@@ -1697,6 +1719,7 @@ detect_local_config() {
     echo "MISSING_MANUAL: cursor-agent (instructions: $(manual_install_url cursor-agent))"
   fi
   crew_dispatch_validate
+  firstmate_secrets_report
   if [ "${FM_BOOTSTRAP_VERBOSE_FACTS:-0}" = 1 ] \
     && ! fm_backlog_backend_manual "$CONFIG" && fm_tasks_axi_compatible; then
     echo "BOOTSTRAP_INFO: tasks-axi available"

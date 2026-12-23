@@ -1018,6 +1018,18 @@ With the file absent, bootstrap reads no Treehouse state and prints no pool repo
 Only the file's presence is read, at each bootstrap run.
 The flag is a home-local preference and is not inherited by secondmate homes.
 
+## Firstmate secrets (config/firstmate-secrets)
+
+The optional local, gitignored `config/firstmate-secrets` file names the local clone of the private [firstmate-secrets](https://github.com/oros-data/firstmate-secrets) repository.
+The file holds one line: the clone path, with a leading `~/` expanded to the home directory.
+It is the standard way for this fork to hold the credentials a first mate needs to act on external services.
+With the file absent or blank, bootstrap prints nothing about firstmate-secrets.
+With the file present, bootstrap prints `MISSING:` for a clone directory that does not exist, for a clone without an executable `bin/with-secrets`, and for `sops` or `age` absent from `PATH`, each with an install or update command.
+Bootstrap also prints `OUTDATED: firstmate-secrets` when the clone is behind its upstream branch as last fetched, with `git pull --ff-only` as the upgrade command; bootstrap fetches nothing for this check.
+Every ship and scout brief tells the worker to use credentials only through `bin/with-secrets`, never to ask for, read, print, or copy a secret value, an encrypted file, or the age key, and to report a missing credential to firstmate.
+This file holds no secret values, and the encrypted files stay in the clone.
+The file is a home-local preference and is not inherited by secondmate homes.
+
 ## Squash commit summary (config/pr-squash-summary)
 
 The optional local, gitignored `config/pr-squash-summary` presence flag opts this home into writing the commit text of the GitHub squash merges `bin/fm-pr-merge.sh` performs.
